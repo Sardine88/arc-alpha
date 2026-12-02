@@ -3388,10 +3388,10 @@ nav{background:var(--lg-spec),rgba(8,11,18,.78)}
           Modifier mon profil
         </button>
         <div id="profileEditForm" style="display:none;margin-top:1rem">
-          <div class="field"><label>Nouvel identifiant</label><input type="text" id="peUser" placeholder="Laisser vide pour ne pas changer"></div>
-          <div class="field"><label>Nouveau mot de passe</label><input type="password" id="pePass" placeholder="Laisser vide pour ne pas changer"></div>
-          <div class="field"><label>Confirmer le nouveau mot de passe</label><input type="password" id="pePassConf" placeholder="••••••"></div>
-          <div class="field" style="border-top:1px solid var(--ln);padding-top:.8rem;margin-top:.8rem"><label style="color:var(--or)">Mot de passe actuel (obligatoire)</label><input type="password" id="peOldPass" placeholder="Vérification de sécurité"></div>
+          <div class="field"><label>Nouvel identifiant (nom RP)</label><input type="text" id="peUser" placeholder="Ex : CMDM A-08"></div>
+          <div class="field" style="display:none"><input type="password" id="pePass"></div>
+          <div class="field" style="display:none"><input type="password" id="pePassConf"></div>
+          <div class="field" style="display:none"><input type="password" id="peOldPass"></div>
           <div id="profileEditErr" style="display:none;color:var(--rd);font-size:.7rem;margin-bottom:.5rem;padding:.4rem .6rem;background:rgba(255,59,92,.08);border:1px solid rgba(255,59,92,.3);border-radius:var(--r1)"></div>
           <button class="btn btn-primary" style="width:100%" onclick="saveProfileEdit()">Enregistrer les modifications</button>
         </div>
@@ -10329,76 +10329,34 @@ async function saveProfileEdit(){
   if(!Auth.ok()){showErr("Session non vérifiée, reconnecte-toi.");return;}
 
   const newUser=document.getElementById("peUser").value.trim();
-  const newPass=document.getElementById("pePass").value.trim();
-  const newPassConf=document.getElementById("pePassConf").value.trim();
-  const oldPass=document.getElementById("peOldPass").value.trim();
-
-  if(!oldPass){showErr("Tu dois saisir ton mot de passe actuel.");return;}
-
-  if(!newUser && !newPass){showErr("Indique un nouvel identifiant ou un nouveau mot de passe.");return;}
-
-  const oldHash=cyrb53(oldPass);
   const acc=Auth.account();
   if(!acc){showErr("Compte introuvable.");return;}
-  /* Le mot de passe actuel est vérifié par la base, pas par comparaison
-     d'une empreinte lue côté navigateur. */
-  const chk=await supaRpc("arc_login",{p_ident:null,p_user_hash:session.userHash,p_pass_hash:oldHash});
-  if(chk.ok){
-    const d=Array.isArray(chk.data)?(chk.data[0]||null):(chk.data||null);
-    if(!d){showErr("Mot de passe actuel incorrect.");return;}
-  }else if(chk.missing){
-    const rows=await supaGet(T.users,`user_hash=eq.${encodeURIComponent(session.userHash)}`);
-    const cu=(rows&&rows[0])||null;
-    if(!cu){showErr("Compte introuvable.");return;}
-    if(String(cu.pass_hash)!==String(oldHash)){showErr("Mot de passe actuel incorrect.");return;}
-  }else{showErr("Vérification impossible, réessaie.");return;}
 
-  if(newPass){
-    if(newPass.length<3){showErr("Le nouveau mot de passe est trop court (3 caractères min).");return;}
-    if(newPass!==newPassConf){showErr("Les nouveaux mots de passe ne correspondent pas.");return;}
-  }
+  if(!newUser){showErr("Indique un nouvel identifiant.");return;}
 
-  if(newUser&&newUser!==acc.display){
+  if(newUser!==acc.display){
     const exists=state.users.find(u=>u.display===newUser&&u.user_hash!==session.userHash);
     if(exists){showErr(`L'identifiant "${newUser}" est déjà pris.`);return;}
   }
 
-  const updates={};
-  if(newUser){updates.display=newUser;}
+  const updates={display:newUser};
 
   if(supaOK){
-    /* le mot de passe passe par sa propre fonction (l'ancien est déjà vérifié
-       plus haut) ; une fois la base verrouillée, pass_hash n'est plus modifiable
-       en écriture directe. */
-    if(newPass){
-      const pr=Auth.proof&&Auth.proof();
-      const rc=pr?await supaRpc("arc_change_password",{p_auth_hash:pr.uh,p_auth_pass:pr.ph,p_new_pass:newPass}):{missing:true};
-      if(rc.missing){ updates.pass_hash=cyrb53(newPass); }
-      else if(!rc.ok){ showErr("Changement de mot de passe refusé."); return; }
-    }
-    if(Object.keys(updates).length){
-      const r=await supaPatch(T.users,`user_hash=eq.${session.userHash}`,updates);
-      if(!r){showErr("Erreur lors de la sauvegarde.");return;}
-    }
-  }else{
-    if(newPass)updates.pass_hash=cyrb53(newPass);
+    const r=await supaPatch(T.users,`user_hash=eq.${session.userHash}`,updates);
+    if(!r){showErr("Écriture refusée par la base (droits ?).");return;}
   }
   const localU=state.users.find(u=>u.user_hash===session.userHash);
   if(localU)Object.assign(localU,updates);
 
-  if(newUser&&localU)await syncUserNameCopies(localU);
+  try{ if(localU)await syncUserNameCopies(localU); }catch(e){}
 
-  if(newUser)Auth.setRow({display:newUser});
-  if(newPass)Auth.setPass(cyrb53(newPass));
+  Auth.setRow({display:newUser});
   if(!supaOK)saveLS();
 
   updateNavUI();
   document.getElementById("profileEditForm").style.display="none";
   toast("Profil mis à jour avec succès","success");
-  const pchanges=[];
-  if(newUser)pchanges.push(`identifiant → "${newUser}"`);
-  if(newPass)pchanges.push("mot de passe changé");
-  await logActivity(`${session.user} a modifié son propre profil${pchanges.length?" ("+pchanges.join(", ")+")":""}`);
+  try{ await logActivity(`${session.user} a modifié son propre profil (identifiant → "${newUser}")`); }catch(e){}
   if(typeof renderUsers==="function")renderUsers();
 }
 
